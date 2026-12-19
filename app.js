@@ -14,14 +14,28 @@ const artAdult='<svg viewBox="0 0 144 110" class="art" aria-hidden="true"><defs>
 const icon=k=>'<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="'+pics[k]+'"/></svg>';
 const escapeText=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#39;");
 const button=(act,txt,cls='primary',sym='')=>'<button type="button" class="'+cls+'" data-act="'+act+'">'+(sym?icon(sym):'')+txt+'</button>';
-const blank=()=>({kind:'kid',plan:'standard',tone:'warm',name:'',age:'',sex:'boy',interest:'',win:'',pet:'',wish:'',photo:null,scale:1,px:0,py:0});
+const emptyPhoto=()=>({photo:null,sample:null,scale:1,px:0,py:0});
+const blank=()=>({kind:'kid',plan:'standard',tone:'warm',name:'',age:'',sex:'boy',interest:'',win:'',pet:'',wish:'',...emptyPhoto()});
+// Normalized face centres keep each sample inside the circular postcard frame.
+const samples={
+ kid:[
+  {file:'child-awake.jpg',label:'Портрет',hint:'Снимите по пояс на уровне глаз.',alt:'Мальчик стоит у окна. Слева видно часть комнаты.',cx:.705,cy:.289,zoom:1.72,sex:'boy'},
+  {file:'child-sleep.jpg',label:'Во сне',hint:'Видны лицо и край кровати.',alt:'Девочка спит. Одеяло не закрывает лицо.',cx:.736,cy:.382,zoom:1.91,sex:'girl'}
+ ],
+ grown:[
+  {file:'adult-awake.jpg',label:'Портрет',hint:'Выберите снимок по пояс при свете дня.',alt:'Женщина на прогулке. Справа свободное место.',cx:.282,cy:.217,zoom:1.93},
+  {file:'adult-sleep.jpg',label:'Во сне',hint:'Лицо открыто, рядом есть место.',alt:'Мужчина задремал. Слева на диване есть место.',cx:.665,cy:.235,zoom:1.95}
+ ]
+};
+let beforePhotoEdit;
 let state=blank(),step=0,editReturn=false,photoRequest=0,run=0,cardBlob,cardUrl,mediaTab='letter',nativeApp;
 const kid=()=>state.kind==='kid',premium=()=>state.plan==='premium',cost=()=>premium()?699:499;
 const tariff=()=>premium()?'Премиум':'Стандарт';
 const names=['','Формат','Фотография','Анкета','Проверка','Ваш подарок'];
 const snow=Array.from({length:95},(_,i)=>'<i style="left:'+(i*193%100)+'%;top:'+(i*i*31%97)+'%;height:'+(i%4+1)+'px;width:'+(i%4+1)+'px;opacity:'+((i%5+1)*.12)+'"></i>').join('');
 $('#sky').innerHTML=snow;
-const ready=(url)=>{const a=new Image();a.src=url;return a};
+const asset=name=>name;
+const ready=(name)=>{const a=new Image();a.src=asset(name);return a};
 const santa=ready('moroz.jpg'),frame=ready('frame.png');
 function startTG(){
  const tg=window.Telegram?.WebApp;
@@ -43,7 +57,10 @@ function closeDialog(){if(modal.open)modal.close();modal.replaceChildren();updat
 modal.addEventListener('cancel',e=>{e.preventDefault();closeDialog()});
 function remember(){stage.querySelectorAll('[data-key]').forEach(x=>{state[x.dataset.key]=x.value.trim()})}
 function back(){if(modal.open)return closeDialog();if(!step)return;
- remember();if(editReturn){editReturn=false;return go(4)}
+ remember();if(editReturn){
+  if(step===2&&beforePhotoEdit)Object.assign(state,beforePhotoEdit);
+  beforePhotoEdit=null;editReturn=false;return go(4)
+ }
  if(step===1)return go(0);
  go(step-1)
 }
@@ -68,19 +85,33 @@ function selectPlan(){
  '<div class="callout">В демо к оплате <b>0 ₽</b>. Голос и видео записаны заранее. Открытку вы создадите сами.</div>'+button('next',editReturn?'Сохранить выбор':'К фотографии')
 }
 function example(video){
- return '<p class="small muted">Записанный пример для '+(kid()?'Димы':'Алексея')+'.</p>'+(video?'<video class="video" playsinline controls preload="metadata" poster="moroz.jpg" src="'+state.kind+'.mp4"></video>':'<audio controls preload="metadata" src="'+state.kind+'.mp3"></audio>')
+ return '<p class="small muted">Записанный пример для '+(kid()?'Димы':'Алексея')+'.</p>'+(video?'<video class="video" playsinline controls preload="metadata" poster="'+asset('moroz.jpg')+'" src="'+asset(state.kind+'.mp4')+'"></video>':'<audio controls preload="metadata" src="'+asset(state.kind+'.mp3')+'"></audio>')
 }
 function playSample(video){
  dialog(video?'Дед Мороз в мастерской':'Голос Деда Мороза',example(video)+button('close','Продолжить','secondary'));
  modal.querySelector('audio,video').play().catch(()=>{})
 }
 function photo(){
- const desc=kid()?'Подойдёт снимок спящего или бодрствующего ребёнка.':'Выберите снимок по пояс или в полный рост без тёмных очков.';
- return '<h2>Фото для письма</h2><p class="muted">'+desc+' В кадре один человек, лицо хорошо видно.</p><input hidden style="display:none" type="file" id="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif">'+
- (state.photo?'<div class="crop"><canvas id="crop" width="600" height="600" aria-label="Фотография в рамке"></canvas></div><div><label class="center">Масштаб<input id="zoom" type="range" min="1" max="3" step=".01" value="'+state.scale+'"></label><p class="fine">Переместите фото пальцем внутри круга.</p></div><div class="actions">'+button('pick','Заменить','secondary compact')+button('clear','Убрать','secondary compact')+'</div>':
- '<button class="pad" data-act="pick">'+icon('photo')+'<b>Выбрать фотографию</b><small>JPG, PNG или WebP до 20 МБ</small></button>')+
- '<p class="error" role="alert" id="error"></p><p class="fine">Фото остаётся на устройстве. В демо можно использовать портрет Деда Мороза.</p>'+
- button('next',state.photo?(editReturn?'Сохранить фото':'К анкете'):'Взять портрет Деда Мороза',state.photo?'primary':'secondary')
+ const file='<input hidden style="display:none" type="file" id="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif">';
+ const error='<p class="error" role="alert" id="error"></p>';
+ if(state.photo){
+  const min=kid()?600:320;
+  const resolution=Math.min(state.photo.width,state.photo.height)<min?'<p class="callout">Для заказа в боте выберите снимок от '+min+' пикселей по каждой стороне. В демо можно продолжить.</p>':'';
+  return file+'<h2 class="center">Фото на открытке</h2>'+
+   '<div class="crop"><canvas id="crop" width="600" height="600" aria-label="Фотография в рамке"></canvas></div>'+
+   '<div><label class="center">Масштаб<input id="zoom" type="range" min="1" max="3" step=".01" value="'+state.scale+'"></label><p class="fine">Переместите фото внутри круга.</p></div>'+
+   '<div class="actions">'+button('pick','Заменить','secondary compact')+button('clear','Убрать','secondary compact')+'</div>'+
+   error+resolution+button('next',editReturn?'Сохранить фото':'К анкете')
+ }
+ const choices=samples[state.kind].map((s,i)=>
+  '<button class="portrait" data-act="usePhoto" data-index="'+i+'" aria-label="Взять фото из примера. '+s.label+'. '+s.hint+'">'+
+  '<img src="'+asset(s.file)+'" alt="'+s.alt+'"><span><b>'+s.label+'</b><small>'+s.hint+'</small></span></button>').join('');
+ return file+'<h2>'+(kid()?'Фото ребёнка':'Фото взрослого')+'</h2>'+
+  '<p class="muted">'+(kid()?'В кадре только ребёнок':'В кадре один человек')+', лицо хорошо видно. Оставьте сбоку место для Деда Мороза.</p>'+
+  '<div class="tight"><div class="portraits '+state.kind+'">'+choices+'</div><p class="fine">Нажмите на пример, чтобы выбрать его.</p></div>'+
+  error+'<div class="tight">'+button('pick','Выбрать своё фото','primary','photo')+
+  '<p class="fine">JPG, PNG или WebP до 20 МБ.<br>Ваше фото останется на устройстве.</p></div>'+
+  button('next','Взять портрет Деда Мороза','secondary')
 }
 function textField(key,label,placeholder,optional=false,lines=1,max=300){
  const attrs=' data-key="'+key+'" maxlength="'+max+'" placeholder="'+escapeText(placeholder)+'" autocomplete="off" '+(optional?'':' required');
@@ -111,7 +142,7 @@ function validate(){
 function review(){
  const row=(n,title,caption,photo='')=>'<div class="listrow">'+photo+'<div class="grow"><b>'+escapeText(title)+'</b><small>'+escapeText(caption)+'</small></div>'+button('edit'+n,'Изменить','text')+'</div>';
  return '<h2>Всё верно?</h2><div class="panel">'+row(1,tariff(),(premium()?'Открытка и видео':'Открытка и аудио')+(kid()?'':(state.tone==='fun'?' · С юмором':' · Тёплое')))+
- row(2,'Фотография',state.photo?'С вашего устройства':'Портрет Деда Мороза','<img alt="" src="'+(state.photo?thumb():'moroz.jpg')+'">')+
+ row(2,'Фотография',state.sample?'Из примера · '+state.sample.label:state.photo?'С вашего устройства':'Портрет Деда Мороза','<img alt="" src="'+(state.photo?thumb():asset('moroz.jpg'))+'">')+
  row(3,state.name+(kid()?' · '+ageText() : ''),[state.interest,state.win,state.pet,state.wish].filter(Boolean).join(' · '))+'</div>'+
  '<div class="panel tight"><div class="between"><span>Стоимость тарифа</span><span>'+cost()+' ₽</span></div><div class="between"><span>Демо-скидка</span><span class="gold">100%</span></div><div class="between"><b>К оплате</b><span class="amount">0 ₽</span></div></div>'+
  '<p class="fine">Платежа и реального заказа не будет. Открытка собирается на этом устройстве.</p>'+button('make','Создать открытку','primary','star')
@@ -162,7 +193,27 @@ function attachCrop(){
  el.onlostpointercapture=el.onpointercancel=el.onpointerup=()=>drag=null;
  $('#zoom').oninput=e=>{state.scale=+e.target.value;draw()}
 }
-function clearPhoto(){Object.assign(state,{photo:null,scale:1,px:0,py:0})}
+function clearPhoto(){
+ if(state.sample&&kid()&&!state.name&&!state.sexChosen)state.sex='boy';
+ Object.assign(state,emptyPhoto())
+}
+async function usePhoto(sample){
+ const ticket=++photoRequest,err=$('#error');
+ try{
+  const image=ready(sample.file);
+  if(!image.complete)err.textContent='Открываем пример…';
+  await image.decode();
+  if(ticket!==photoRequest)return;
+  const k=sample.zoom/Math.min(image.width,image.height);
+  state.photo=image;state.sample=sample;state.scale=sample.zoom;
+  state.px=(.5-sample.cx)*image.width*k;
+  state.py=(.5-sample.cy)*image.height*k-(kid()?0:.06);
+  if(kid()&&!state.name&&!state.sexChosen)state.sex=sample.sex;
+  go(2)
+ }catch{
+  if(ticket===photoRequest)err.textContent='Не удалось открыть пример. Выберите другой снимок или своё фото.'
+ }
+}
 async function loadPhoto(f){
  if(!f)return;
  const ticket=++photoRequest;
@@ -236,7 +287,18 @@ function go(n){
  closeDialog();step=n;run++;photoRequest++;
  document.body.classList.toggle('home',n===0);
  stage.innerHTML='<div class="inner">'+(n>0&&n<5?progress():'')+'<div class="flow">'+[home,selectPlan,photo,form,review,result][n]()+'</div></div>';
- if(n===2){$('#file').onchange=e=>loadPhoto(e.target.files[0]);attachCrop()}
+ if(n===2){
+  $('#file').onchange=e=>loadPhoto(e.target.files[0]);attachCrop();
+  for(const img of document.querySelectorAll('.portrait img')){
+   const failed=()=>{
+    if(!img.isConnected)return;
+    img.closest('button').disabled=true;
+    $('#error').textContent='Пример недоступен. Можно выбрать своё фото или портрет Деда Мороза.'
+   };
+   img.onerror=failed;
+   if(img.complete&&!img.naturalWidth)failed()
+  }
+ }
  if(n===3){$('#details').onsubmit=e=>{e.preventDefault();if(validate()){editReturn=false;go(4)}}}
  window.scrollTo(0,0);updateBack()
 }
@@ -245,6 +307,7 @@ document.addEventListener('click',async e=>{
  if(el.dataset.opt){
   remember();const k=el.dataset.opt;
   state[k]=el.dataset.val;
+  if(k==='sex')state.sexChosen=true;
   if(k==='plan')go(1);
   else el.parentElement.querySelectorAll('button').forEach(b=>{b.classList.toggle('chosen',b===el);b.setAttribute('aria-pressed',String(b===el))});
   return
@@ -256,15 +319,24 @@ document.addEventListener('click',async e=>{
  }
  if(act==='about'){dialog('Как это работает?', '<p>Выберите, кого поздравить и в каком формате. Добавьте фото, расскажите о человеке и скачайте письмо от Деда Мороза.</p><p>Это тестовое приложение без оплаты и настоящих заказов. В нём нет ИИ-селфи. Письмо создаётся по шаблону, а аудио и видео можно оценить на примерах.</p><p class="muted">Фото и анкета обрабатываются на этом устройстве. После закрытия приложения они не сохранятся.</p>'+button('close','Понятно'));return}
  if(act==='intro'||act==='sample')return playSample(act==='intro'||premium());
- if(act==='next'){if(editReturn){editReturn=false;go(4)}else go(step+1);return}
- if(act.startsWith('edit')){editReturn=true;go(Number(act.slice(-1)));return}
+ if(act==='next'){if(editReturn){beforePhotoEdit=null;editReturn=false;go(4)}else go(step+1);return}
+ if(act.startsWith('edit')){
+  if(act==='edit2'){
+   const {photo,sample,scale,px,py,sex}=state;
+   beforePhotoEdit={photo,sample,scale,px,py,sex}
+  }
+  editReturn=true;go(Number(act.slice(-1)));return
+ }
  if(act==='full')return full();
  if(act==='close')return closeDialog();
  if(act==='back')return back();
- if(act==='pick'){$('#file').value='';$('#file').click();return}
+ if(act==='usePhoto')return usePhoto(samples[state.kind][Number(el.dataset.index)]);
+ if(act==='pick'){photoRequest++;$('#error').textContent='';$('#file').value='';$('#file').click();return}
  if(act==='clear'){clearPhoto();go(2);return}
  if(act==='fill'){
-  remember();const values=kid()?{name:state.sex==='boy'?'Дима':'Соня',age:'7',interest:'Шахматы и рисование',win:state.sex==='boy'?'Научился плавать':'Научилась плавать',wish:'Верных друзей'}:{name:'Алексей',interest:'Путешествия',win:'Нашёл самоцветы на Урале',wish:'Новых открытий'};
+  remember();const values=kid()?{name:state.sex==='boy'?'Дима':'Соня',age:'7',interest:'Шахматы и рисование',win:state.sex==='boy'?'Научился плавать':'Научилась плавать',wish:'Верных друзей'}:
+   state.sample?.file==='adult-awake.jpg'?{name:'Ирина',interest:'Фотография',win:'Открыла свою первую выставку',wish:'Новых открытий'}:
+   {name:'Алексей',interest:'Путешествия',win:'Нашёл самоцветы на Урале',wish:'Новых открытий'};
   for(const [k,v] of Object.entries(values))if(!state[k])state[k]=v;
   go(3);return
  }
